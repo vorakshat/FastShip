@@ -19,11 +19,13 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
         status: ShipmentStatus | None = None,
         description: str | None = None
     ) -> ShipmentEvent:
-        if not location or not status:
+        if location is None or status is None:
             last_event = await self.get_latest_event(shipment)
-
+            if last_event is None:
+                raise ValueError("Initial shipment event requires both location and status")
+            
             location = location if location else last_event.location
-            status = status if status else last_event.status
+            status = status if status is not None else last_event.status
           
         new_event = ShipmentEvent(
             location = location,
@@ -32,14 +34,14 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
             shipment_id=shipment.id,
         )
 
+        event = await self._add(new_event)
         await self._notify(shipment, status)
-
-        return await self._add(new_event)
+        return event
 
     async def get_latest_event(self, shipment: Shipment):
-        timeline = shipment.timeline
-        timeline.sort(key=lambda item: item.created_at)
-
+        if not shipment.timeline:
+            return None
+        timeline = sorted(shipment.timeline, key=lambda item: item.created_at)
         return timeline[-1]
 
     def _generate_description(self, status: ShipmentStatus, location: int):
@@ -69,7 +71,7 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
                 subject = "Your Order is Shipped 🚛"
                 context["seller"] = shipment.seller.name
                 context["partner"] = shipment.delivery_partner.name
-                context["id"] = str(shipment.id)
+                context["track_url"] = f"http://{app_settings.APP_DOMAIN}/shipment/track?id={shipment.id}"
                 template_name = "mail_placed.html"
 
             case ShipmentStatus.out_for_delivery:
@@ -97,7 +99,7 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
 
             case ShipmentStatus.cancelled:
                 subject = "Your Order is Cancelled ❌"
-                template_name = "mail_delivered.html"
+                template_name = "mail_cancelled.html"
 
         send_email_with_template.delay(
             recipients=[shipment.client_contact_email],

@@ -15,9 +15,9 @@ class BaseService(Generic[ModelType]):
         return await self.session.get(self.model, id)  
 
     async def _add(self, entity: ModelType) -> ModelType:
-        self.session.add(entity)
-        await self.session.commit()
-        await self.session.refresh(entity)
+        self.session.add(entity)    # Staging level, does not run SQL yet
+        await self.session.commit() # Sends the INSERT (or UPDATE) to PostgreSQL and commits the transaction with database defaults
+        await self.session.refresh(entity)  # Updates column values with latest values or bd defaults, marks relationships as expired
         return entity
 
     async def _update(self, entity: ModelType) -> ModelType:

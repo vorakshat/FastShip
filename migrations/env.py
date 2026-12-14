@@ -8,12 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from sqlmodel import SQLModel
 
 from app.config import database_settings
-from app.database.models import (  # noqa: F401
-    DeliveryPartner,
-    Seller,
-    Shipment,
-    ShipmentEvent,
-)
+from app.database import models
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

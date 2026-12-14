@@ -28,8 +28,8 @@ async def login_seller(request_form: Annotated[OAuth2PasswordRequestForm, Depend
     token = await service.token(request_form.username, request_form.password)
 
     return {
-        "access_token": token,
-        "type": "jwt"
+    "access_token": token,
+    "token_type": "bearer",
     }
 
 ### Verify Seller Email
@@ -71,9 +71,9 @@ async def reset_password(request: Request, token: str, password: Annotated[str, 
 
 ### Logout the seller - blacklist the token
 # To blacklist a token assign unique Id to each token geneated n maintain a list of blacklisted token in Redis 
-@router.get("/logout")
+@router.post("/logout")
 async def logout_seller(token_data: Annotated[dict, Depends(get_seller_access_token)]):
-    await add_jti_to_blacklist(token_data["jti"])
+    await add_jti_to_blacklist(token_data["jti"], exp=token_data.get("exp"))
     return {
         "detail": "Successfully logged out"
     }

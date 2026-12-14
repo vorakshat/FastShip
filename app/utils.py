@@ -5,7 +5,7 @@ from uuid import (
 )
 
 import jwt
-from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from itsdangerous import BadData, BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from app.config import security_settings
 
@@ -21,7 +21,7 @@ def generate_access_token(data: dict, expiry: timedelta = timedelta(days=1)) -> 
         algorithm=security_settings.JWT_ALGORITHM,
         payload={
             **data,
-            "jti": str(uuid4()),
+            "jti": str(uuid4()),    # jti: jwt Id, this id can be used for black listing
             "exp": datetime.now(timezone.utc) + expiry   # Tells (decoder) when the token will expire  
         },
         key=security_settings.JWT_SECRET
@@ -37,6 +37,8 @@ def decode_access_token(token: str) -> dict | None:
     except jwt.PyJWTError:
         return None
 
+# Supports an optional salt parameter so a token generated for email verification (salt="email-verify") 
+# cannot be reused on a password-reset endpoint (salt="password-reset"), even though both share the same secret key.
 def generate_url_safe_token(data: dict, salt: str | None = None) -> str:
     # generate a token
     return _serializer.dumps(data, salt=salt)
@@ -48,5 +50,5 @@ def decode_url_safe_token(token: str, expiry: timedelta | None = None, salt: str
             max_age=int(expiry.total_seconds()) if expiry else None,
             salt=salt
         )
-    except(BadSignature, SignatureExpired):
+    except(BadData):
         return None

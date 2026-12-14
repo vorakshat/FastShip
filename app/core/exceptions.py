@@ -14,6 +14,11 @@ class EntityNotFound(FastShipError):
 
     status = status.HTTP_404_NOT_FOUND
 
+class EmailAlreadyExists(FastShipError):
+    "A user with this email already exists."
+    
+    status_code = status.HTTP_409_CONFLICT
+
 
 class ClientNotAuthorized(FastShipError):
     """Client is not authorized to perform the action"""

@@ -34,19 +34,28 @@ class UserService(BaseService[UserType], Generic[UserType]):
         self.session = session
 
     async def _add_user(self, data: dict, router_prefix: str) -> UserType:
-        user = self.model(
-            **data,
-            password_hash=password_context.hash(data.pop("password"))
-        )
+        if await self._get_by_email(data["email"]) is not None:
+            raise EmailAlreadyExists()
 
-        user = await self._add(user)
+        password = data.pop("password")
+        user = self.model(**data, password_hash=password_context.hash(password))
 
+        try:
+            user = await self._add(user)
+        except IntegrityError:
+            await self.session.rollback()
+            raise EmailAlreadyExists()
+
+        await self._send_verification_email(user, router_prefix)
+        return user
+
+    async def _send_verification_email(self, user: UserType, router_prefix: str) -> None:
         token = generate_url_safe_token(
             {
                 "email": user.email,
-                "id": str(getattr(user, "id"))  # noqa: B009
+                "id": str(getattr(user, "id")),  # noqa: B009
             },
-            salt="email-verify"
+            salt="email-verify",
         )
 
         send_email_with_template.delay(
@@ -54,12 +63,10 @@ class UserService(BaseService[UserType], Generic[UserType]):
             subject="Verify your account with FastShip",
             context={
                 "username": user.name,
-                "verification_url": f"http://{app_settings.APP_DOMAIN}/{router_prefix}/verify?token={token}"
+                "verification_url": f"http://{app_settings.APP_DOMAIN}/{router_prefix}/verify?token={token}",
             },
-            template_name="mail_email_verify.html"
+            template_name="mail_email_verify.html",
         )
-
-        return user
 
     async def verify_email(self, token: str):
         token_data = decode_url_safe_token(token, expiry=timedelta(days=1), salt="email-verify")

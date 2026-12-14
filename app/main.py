@@ -11,6 +11,7 @@ from app.core.exceptions import add_exception_handlers
 from app.database.session import create_db_tables
 from app.worker.tasks import add_log
 
+import logging
 
 @asynccontextmanager
 async def lifespan_handler(app: FastAPI):
@@ -66,16 +67,30 @@ add_exception_handlers(app)
 # Add all endpoints
 app.include_router(master_router)
 
+logger = logging.getLogger("fastship.access")
+logger.setLevel(logging.WARNING)
+logger.propagate = False  # Prevents duplicate printing to Uvicorn's root stderr handler
+
+if not logger.handlers:
+    file_handler = logging.FileHandler("fallback_access.log")
+    file_handler.setFormatter(
+        logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+    )
+    logger.addHandler(file_handler)
+
 @app.middleware("http")
 async def custom_middleware(request: Request, call_next):
     start = perf_counter()
 
     response: Response = await call_next(request)
 
-    end = perf_counter()
-    time_taken = round(end - start, 2)
+    time_taken = round(perf_counter() - start, 4)
+    log_entry = f"{request.method} {request.url} ({response.status_code}) {time_taken} s"
 
-    add_log.delay(f"{request.method} {request.url} ({response.status_code}) {time_taken} s")
+    try:
+        add_log.apply_async(args=[log_entry], retry=False)
+    except Exception as exc:
+        logger.warning("Redis log enqueue failed (%s) | %s", exc, log_entry)
 
     return response
 

@@ -13,7 +13,10 @@ from app.database.models import (
     ShipmentStatus,
     TagName,
 )
-from app.database.redis import get_shipment_verification_code
+from app.database.redis import (
+    delete_shipment_verification_code,
+    get_shipment_verification_code
+)
 from app.services.shipment_event import ShipmentEventService
 from app.utils import decode_url_safe_token
 
@@ -39,7 +42,16 @@ class ShipmentService(BaseService[Shipment]):
             raise EntityNotFound()
         return shipment
 
+    async def get_for_seller(self, id: UUID, seller: Seller) -> Shipment:
+        shipment = await self.get(id)
+        if shipment.seller_id != seller.id:
+            raise ClientNotAuthorized()
+        return shipment
+
     async def add(self, shipment: ShipmentCreate, seller: Seller) -> Shipment:
+        if seller.zip_code is None:
+            raise ValueError("Seller must set a zip_code before creating a shipment")
+
         new_shipment = Shipment(
             **shipment.model_dump(),
             # status=ShipmentStatus.placed,
@@ -48,23 +60,27 @@ class ShipmentService(BaseService[Shipment]):
             # seller=seller will work as well
         )
 
-        # Assign delivery partner
+        # Find an eligible delivery partner and link their foreign key
         partner = await self.partner_service.assign_shipment(new_shipment)
-        # Add the delivery partner foreign key
         new_shipment.delivery_partner_id = partner.id
 
+        # Persist the shipment row in PostgreSQ
         shipment_ =  await self._add(new_shipment)
 
+        # Attach already-loaded instances so _notify() doesn't trigger a lazy load
+        shipment_.seller = seller
+        shipment_.delivery_partner = partner
+
+        # Persist the initial ShipmentEvent row (linked via shipment_id)
         event = await self.event_service.add(
             shipment=shipment_,
             location=seller.zip_code,
             status=ShipmentStatus.placed,
             description=f"assigned to {partner.name}"
         )
-
-        shipment_.timeline.append(event)
         
-        return shipment_
+        # Re-fetch the shipment with all relationships eagerly loaded
+        return await self._get(shipment_.id)
     
     async def update(self, id: UUID, shipment_update: ShipmentUpdate, partner: DeliveryPartner) -> Shipment:
         shipment = await self.get(id)
@@ -75,9 +91,9 @@ class ShipmentService(BaseService[Shipment]):
 
         if shipment_update.status == ShipmentStatus.delivered:
             code = await get_shipment_verification_code(shipment.id)
-
-            if code != shipment_update.verification_code:
-                raise ClientNotAuthorized()
+            if code is None or code != shipment_update.verification_code:
+                raise ClientNotAuthorized()            
+            await delete_shipment_verification_code(shipment.id)
 
         updates = shipment_update.model_dump(
             exclude_none=True,
@@ -96,20 +112,29 @@ class ShipmentService(BaseService[Shipment]):
         return await self._update(shipment.sqlmodel_update(shipment))
 
     async def delete(self, id: UUID):
+        await delete_shipment_verification_code(shipment.id)
         await self._delete(await self.get(id))
 
     async def cancel(self, id: UUID, seller: Seller):
-        shipment = await self.get(id)
+        shipment = await self.get_for_seller(id, seller)
+
+        if shipment.status in {ShipmentStatus.delivered, ShipmentStatus.cancelled}:
+            raise ClientNotAuthorized()  # or InvalidShipmentState(400/409)
         
-        #Validate logged in partner with the assigned partner
-        if shipment.seller_id != seller.id:
-            raise ClientNotAuthorized()
+        latest_event = await self.event_service.get_latest_event(shipment)
+        location = (
+            latest_event.location
+            if latest_event is not None
+            else (seller.zip_code if seller.zip_code is not None else shipment.destination)
+        )
 
         event = await self.event_service.add(
             shipment=shipment,
+            location=location,
             status=ShipmentStatus.cancelled
         )
 
+        await delete_shipment_verification_code(shipment.id)
         shipment.timeline.append(event)
         return shipment
 

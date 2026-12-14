@@ -24,7 +24,7 @@ SessionDep = Annotated[AsyncSession, Depends(get_session)]
 async def _get_access_token(token: str) -> dict:
     data = decode_access_token(token)
 
-    if data is None or await is_jti_blacklisted(data["jti"]):
+    if data is None or "jti" not in data or await is_jti_blacklisted(data["jti"]):
         raise InvalidToken()
 
     # if data is None:
@@ -42,39 +42,41 @@ async def _get_access_token(token: str) -> dict:
 
 
 # Seller access token data
-async def get_seller_access_token(token: Annotated[str, Depends(oauth2_scheme_seller)]):
+async def get_seller_access_token(token: Annotated[str, Depends(oauth2_scheme_seller)]) -> dict:
     return await _get_access_token(token)
 
 
 # Partner access token data
 async def get_partner_access_token(
     token: Annotated[str, Depends(oauth2_scheme_partner)],
-):
+) -> dict:
     return await _get_access_token(token)
 
+def _extract_user_id(token_data: dict) -> UUID:
+    try:
+        return UUID(token_data["user"]["id"])
+    except (KeyError, TypeError, ValueError):
+        raise InvalidToken()
 
 # Logged in seller
 async def get_current_seller(
     token_data: Annotated[dict, Depends(get_seller_access_token)], session: SessionDep
 ) -> Seller:
-    seller = await session.get(Seller, UUID(token_data["user"]["id"]))
+    seller = await session.get(Seller, _extract_user_id(token_data))
 
-    if seller:
-        return seller
-    else:
+    if not seller:
         raise ClientNotAuthorized()
-
+    return seller
 
 # Logged in delivery partner
 async def get_current_partner(
     token_data: Annotated[dict, Depends(get_partner_access_token)], session: SessionDep
 ) -> DeliveryPartner:
-    partner = await session.get(DeliveryPartner, UUID(token_data["user"]["id"]))
+    partner = await session.get(DeliveryPartner, _extract_user_id(token_data))
 
-    if partner:
-        return partner
-    else:
+    if not partner:
         raise ClientNotAuthorized()
+    return partner
 
 
 # Getting the Seller or the partner by decoding the Authorization token

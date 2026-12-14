@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import Column, Field, Relationship, SQLModel, select
 
 
-class TagName(str, Enum):   # Enum as strings representing tags, a helper function 
+class TagName(str, Enum):   # Enum as strings representing tags
     EXPRESS = "express"
     STANDARD = "standard"
     FRAGILE = "fragile"
@@ -21,10 +21,13 @@ class TagName(str, Enum):   # Enum as strings representing tags, a helper functi
     RETURN = "return"
     DOCUMENTS = "documents"
 
-    async def tag(self, session: AsyncSession):
-        return await session.scalar(
+    async def tag(self, session: AsyncSession) -> "Tag":
+        tag = await session.scalar(
             select(Tag).where(Tag.name == self.value)
         )
+        if tag is None:
+            raise ValueError(f"Tag '{self.value}' not found in database")
+        return tag
 
 class ShipmentStatus(str, Enum):    # Enum as strings, can be excessed as ShipmentStatus.placed, not a database table
     placed = "placed"
@@ -64,37 +67,37 @@ class Tag(SQLModel, table=True):
         sa_relationship_kwargs={"lazy": "immediate"}
     )
 
-class Order(SQLModel, table=True):
-    shipment_id: UUID = Field(foreign_key="shipment.id", primary_key=True)
-    product_id: UUID = Field(foreign_key="product.id", primary_key=True)
+# class Order(SQLModel, table=True):
+#     shipment_id: UUID = Field(foreign_key="shipment.id", primary_key=True)
+#     product_id: UUID = Field(foreign_key="product.id", primary_key=True)
 
-    created_at: datetime = Field(
-        sa_column=Column(
-            postgresql.TIMESTAMP,
-            default=datetime.now  
-        )
-    )
-    quantity: int
+#     created_at: datetime = Field(
+#         sa_column=Column(
+#             postgresql.TIMESTAMP,
+#             default=datetime.now  
+#         )
+#     )
+#     quantity: int
 
-    shipment: "Shipment" = Relationship(back_populates="orders")
-    product: "Product" = Relationship(back_populates="orders")
+#     shipment: "Shipment" = Relationship(back_populates="orders")
+#     product: "Product" = Relationship(back_populates="orders")
 
-class Product(SQLModel, table=True):
-    id: UUID = Field(
-        sa_column=Column(
-            postgresql.UUID,
-            default=uuid4,
-            primary_key=True
-        )
-    )
-    title: str
-    description: str
-    price: float
-    weight: float
+# class Product(SQLModel, table=True):
+#     id: UUID = Field(
+#         sa_column=Column(
+#             postgresql.UUID,
+#             default=uuid4,
+#             primary_key=True
+#         )
+#     )
+#     title: str
+#     description: str
+#     price: float
+#     weight: float
 
-    orders: list[Order] = Relationship(
-        back_populates="product"
-    )
+#     orders: list[Order] = Relationship(
+#         back_populates="product"
+#     )
 
 class Shipment(SQLModel, table=True):
     # Provide table name (defualt: class name)
@@ -115,20 +118,23 @@ class Shipment(SQLModel, table=True):
     )
 
     client_contact_email: EmailStr 
-    client_contact_phone: str | None
+    client_contact_phone: str | None = Field(default=None)
 
     content: str
     weight: float = Field(le=25)
     destination: int
     estimated_delivery: datetime
 
-    orders: list[Order] = Relationship(
-        back_populates="shipment"
-    )
+    # orders: list[Order] = Relationship(
+    #     back_populates="shipment"
+    # )
 
     timeline: list["ShipmentEvent"] = Relationship(
         back_populates="shipment",
-        sa_relationship_kwargs={"lazy": "selectin", "cascade": "all, delete-orphan", "order_by": "ShipmentEvent.created_at"}
+        sa_relationship_kwargs={
+            "lazy": "selectin", 
+            "cascade": "all, delete-orphan", 
+            "order_by": "ShipmentEvent.created_at"}
     )
 
     seller_id: UUID = Field(foreign_key="seller.id")  
@@ -151,7 +157,7 @@ class Shipment(SQLModel, table=True):
     tags: list[Tag] = Relationship(
         back_populates="shipments",
         link_model=ShipmentTag,
-        sa_relationship_kwargs={"lazy": "immediate"}
+        sa_relationship_kwargs={"lazy": "selectin"}
     )
 
     @property
@@ -195,11 +201,9 @@ class User(SQLModel):
     password_hash: str = Field(exclude=True)    # Will be excluded from model_dump()
 
     created_at: datetime = Field(
-        sa_column=Column(
-            postgresql.TIMESTAMP,
-            default=datetime.now
-        )
-    )   
+        default_factory=datetime.now,
+        sa_type=postgresql.TIMESTAMP,
+    ) 
 
 class Seller(User, table=True):
     __tablename__="seller"

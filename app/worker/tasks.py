@@ -21,6 +21,12 @@ app = Celery(
     backend=database_settings.REDIS_URL(9)
 )
 
+app.conf.broker_transport_options = {
+    "socket_connect_timeout": 1,
+    "socket_timeout": 1,
+    "max_retries": 1,
+}
+
 # 2. Instantiate the Twilio client
 twilio_client = Client(
     notification_settings.TWILIO_SID,
@@ -94,8 +100,3 @@ def send_sms(self, to: str, body: str):
         return message.sid
     except Exception as exc:  # noqa: BLE001
         raise self.retry(exc=exc)
-
-@app.task
-def background_task(name: str, data: dict):
-    sleep(5)
-    return name
