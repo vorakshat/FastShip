@@ -1,4 +1,8 @@
 from contextlib import asynccontextmanager
+import logging
+from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
+import queue
+import sys
 from time import perf_counter
 
 from fastapi import FastAPI, Request, Response
@@ -8,15 +12,47 @@ from scalar_fastapi import get_scalar_api_reference
 from app.api.router import master_router
 from app.api.tag import APITag
 from app.core.exceptions import add_exception_handlers
-from app.database.session import create_db_tables
-from app.worker.tasks import add_log
+from app.database.session import async_session, create_db_tables, seed_tags
 
-import logging
+_access_log_queue: queue.Queue[logging.LogRecord] = queue.Queue(maxsize=10_000)
+
+_formatter = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+_file_handler = RotatingFileHandler(
+    "access.log",
+    maxBytes=5 * 1024 * 1024,
+    backupCount=3,
+    encoding="utf-8",
+)
+_file_handler.setFormatter(_formatter)
+
+_stdout_handler = logging.StreamHandler(sys.stdout)
+_stdout_handler.setFormatter(_formatter)
+
+_access_log_listener = QueueListener(
+    _access_log_queue,
+    _file_handler,
+    _stdout_handler,
+    respect_handler_level=True,
+)
+
+logger = logging.getLogger("fastship.access")
+logger.setLevel(logging.INFO)
+logger.propagate = False  # Prevents duplicate printing to Uvicorn's root stderr handler
+
+if not logger.handlers:
+    logger.addHandler(QueueHandler(_access_log_queue))
+
 
 @asynccontextmanager
 async def lifespan_handler(app: FastAPI):
-    await create_db_tables()
-    yield # Start the app and wait for it to end
+    _access_log_listener.start()
+    try:
+        await create_db_tables()
+        async with async_session() as session:
+            await seed_tags(session)
+        yield  # Start the app and wait for it to end
+    finally:
+        _access_log_listener.stop()
 
 description = """
 Delivery Management System for sellers and delivery agents
@@ -67,17 +103,6 @@ add_exception_handlers(app)
 # Add all endpoints
 app.include_router(master_router)
 
-logger = logging.getLogger("fastship.access")
-logger.setLevel(logging.WARNING)
-logger.propagate = False  # Prevents duplicate printing to Uvicorn's root stderr handler
-
-if not logger.handlers:
-    file_handler = logging.FileHandler("fallback_access.log")
-    file_handler.setFormatter(
-        logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
-    )
-    logger.addHandler(file_handler)
-
 @app.middleware("http")
 async def custom_middleware(request: Request, call_next):
     start = perf_counter()
@@ -85,12 +110,7 @@ async def custom_middleware(request: Request, call_next):
     response: Response = await call_next(request)
 
     time_taken = round(perf_counter() - start, 4)
-    log_entry = f"{request.method} {request.url} ({response.status_code}) {time_taken} s"
-
-    try:
-        add_log.apply_async(args=[log_entry], retry=False)
-    except Exception as exc:
-        logger.warning("Redis log enqueue failed (%s) | %s", exc, log_entry)
+    logger.info("%s %s (%s) %s s", request.method, request.url, response.status_code, time_taken)
 
     return response
 

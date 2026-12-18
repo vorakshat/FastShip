@@ -1,4 +1,5 @@
-from time import sleep
+import asyncio
+import logging
 
 from asgiref.sync import async_to_sync
 from celery import Celery
@@ -14,6 +15,8 @@ from twilio.rest import Client  # type: ignore[import-untyped]
 
 from app.config import database_settings, notification_settings
 from app.utils import TEMPLATE_DIR
+
+logger = logging.getLogger("fastship.worker")
 
 app = Celery(
     "api tasks",
@@ -43,12 +46,6 @@ fast_mail = FastMail(
 )
 
 send_message = async_to_sync(fast_mail.send_message)
-
-# Append new lines in the log file
-@app.task
-def add_log(log: str) -> None:
-    with open("file.log", "a") as file:
-        file.write(f"{log}\n")
 
 @app.task
 def send_mail(
@@ -100,3 +97,30 @@ def send_sms(self, to: str, body: str):
         return message.sid
     except Exception as exc:  # noqa: BLE001
         raise self.retry(exc=exc)
+
+
+async def dispatch_email_with_template(
+    recipients: list[EmailStr],
+    subject: str,
+    context: dict,
+    template_name: str,
+) -> None:
+    """Enqueue a templated email off the event loop without failing requests if Redis is down."""
+    try:
+        await asyncio.to_thread(
+            send_email_with_template.apply_async,
+            kwargs={
+                "recipients": recipients,
+                "subject": subject,
+                "context": context,
+                "template_name": template_name,
+            },
+            retry=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to enqueue email '%s' to %s: %s",
+            template_name,
+            recipients,
+            exc,
+        )

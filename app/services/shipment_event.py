@@ -1,11 +1,12 @@
 from random import randint
 
 from app.config import app_settings
+from app.core.exceptions import InvalidShipmentState
 from app.database.models import Shipment, ShipmentEvent, ShipmentStatus
 from app.database.redis import add_shipment_verification_code
 from app.services.base import BaseService
 from app.utils import generate_url_safe_token
-from app.worker.tasks import send_sms, send_email_with_template
+from app.worker.tasks import dispatch_email_with_template, send_sms
 
 
 class ShipmentEventService(BaseService[ShipmentEvent]):
@@ -17,26 +18,34 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
         shipment: Shipment,
         location: int | None = None,
         status: ShipmentStatus | None = None,
-        description: str | None = None
+        description: str | None = None,
+        commit: bool = True,
+        notify: bool = True,
     ) -> ShipmentEvent:
         if location is None or status is None:
             last_event = await self.get_latest_event(shipment)
             if last_event is None:
-                raise ValueError("Initial shipment event requires both location and status")
-            
-            location = location if location else last_event.location
+                raise InvalidShipmentState()
+
+            location = location if location is not None else last_event.location
             status = status if status is not None else last_event.status
-          
+
         new_event = ShipmentEvent(
-            location = location,
+            location=location,
             status=status,
             description=description if description else self._generate_description(status, location),
             shipment_id=shipment.id,
         )
 
-        event = await self._add(new_event)
-        await self._notify(shipment, status)
-        return event
+        if commit:
+            event = await self._add(new_event)
+            if notify:
+                await self._notify(shipment, status)
+            return event
+
+        self.session.add(new_event)
+        await self.session.flush()
+        return new_event
 
     async def get_latest_event(self, shipment: Shipment):
         if not shipment.timeline:
@@ -101,9 +110,9 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
                 subject = "Your Order is Cancelled ❌"
                 template_name = "mail_cancelled.html"
 
-        send_email_with_template.delay(
+        await dispatch_email_with_template(
             recipients=[shipment.client_contact_email],
             subject=subject,
             context=context,
-            template_name=template_name
+            template_name=template_name,
         )

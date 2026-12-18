@@ -7,7 +7,6 @@ from fastapi.templating import Jinja2Templates
 from app.api.dependencies import (
     DeliveryPartnerDep,
     SellerDep,
-    SessionDep,
     ShipmentServiceDep,
 )
 from app.api.schemas.shipment import (
@@ -67,9 +66,8 @@ async def update_shipment(id: UUID, shipment_update: ShipmentUpdate, partner: De
 
 ### Update fields of a shipment
 @router.get("/tagged", response_model=list[ShipmentRead])
-async def get_shipments_with_tag(tag_name: TagName, seller: SellerDep, session: SessionDep):
-    tag = await tag_name.tag(session)
-    return [s for s in tag.shipments if s.seller_id == seller.id]
+async def get_shipments_with_tag(tag_name: TagName, seller: SellerDep, service: ShipmentServiceDep):
+    return await service.get_by_tag_for_seller(tag_name, seller)
 
 ### Add a tag to a shipment
 @router.post("/tag", response_model=ShipmentRead)

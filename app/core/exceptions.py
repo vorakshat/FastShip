@@ -1,6 +1,8 @@
+import logging
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 
+logger = logging.getLogger(__name__)
 
 class FastShipError(Exception):
     """Base exception for all exceptions in fastship api"""
@@ -15,9 +17,21 @@ class EntityNotFound(FastShipError):
     status = status.HTTP_404_NOT_FOUND
 
 class EmailAlreadyExists(FastShipError):
-    "A user with this email already exists."
-    
-    status_code = status.HTTP_409_CONFLICT
+    """A user with this email already exists."""
+
+    status = status.HTTP_409_CONFLICT
+
+
+class InvalidShipmentState(FastShipError):
+    """Shipment is in an invalid state for this operation"""
+
+    status = status.HTTP_409_CONFLICT
+
+
+class SellerZipCodeRequired(FastShipError):
+    """Seller must set a zip code before creating a shipment"""
+
+    status = status.HTTP_400_BAD_REQUEST
 
 
 class ClientNotAuthorized(FastShipError):
@@ -100,14 +114,22 @@ def add_exception_handlers(app: FastAPI):
                 detail=exception_class.__doc__, #type: ignore
             ),
         )
-
-    @app.exception_handler(status.HTTP_500_INTERNAL_SERVER_ERROR)
-    def internal_server_error_handler(request, exception):
+    
+    @app.exception_handler(Exception)
+    async def internal_server_error_handler(request: Request, exc: Exception):
+        logger.exception(
+            "Unhandled exception on %s %s",
+            request.method,
+            request.url.path,
+        )
+        safe_header = (
+            " ".join(str(exc).splitlines())
+            .encode("latin-1", errors="ignore")
+            .decode("latin-1")[:200]
+        )
         return JSONResponse(
-            content={"detail": "Something went wrong..."},
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            headers={
-                "X-Error": f"{exception}",
-            }
+            content={"detail": "Internal Server Error"},
+            headers={"X-Error": safe_header},
         )
     

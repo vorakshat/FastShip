@@ -22,6 +22,12 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     op.drop_table('order')    # Drop child table with foreign keys FIRST
     op.drop_table('product')  # Drop parent table SECOND
+    op.execute(
+        "UPDATE delivery_partner SET created_at = NOW() WHERE created_at IS NULL;"
+    )
+    op.execute(
+        "UPDATE seller SET created_at = NOW() WHERE created_at IS NULL;"
+    )
     op.alter_column(
         'delivery_partner',
         'created_at',

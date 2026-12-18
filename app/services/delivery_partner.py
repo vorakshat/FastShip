@@ -35,7 +35,7 @@ class DeliveryPartnerService(UserService[DeliveryPartner]):
             zipcode == any_(DeliveryPartner.serviceable_zip_codes)
         )
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.order_by(DeliveryPartner.id).with_for_update()
 
         return list((await self.session.scalars(statement)).all())
 

@@ -5,6 +5,7 @@ from uuid import UUID
 from passlib.context import CryptContext  # type: ignore
 from pydantic import EmailStr
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import app_settings
@@ -12,6 +13,7 @@ from app.core.exceptions import (
     BadCredentials,
     ClientNotAuthorized,
     ClientNotVerified,
+    EmailAlreadyExists,
     InvalidToken,
 )
 from app.database.models import User
@@ -20,7 +22,7 @@ from app.utils import (
     generate_access_token,
     generate_url_safe_token,
 )
-from app.worker.tasks import send_email_with_template
+from app.worker.tasks import dispatch_email_with_template
 
 from .base import BaseService
 
@@ -58,12 +60,13 @@ class UserService(BaseService[UserType], Generic[UserType]):
             salt="email-verify",
         )
 
-        send_email_with_template.delay(
+        prefix = router_prefix.strip("/")
+        await dispatch_email_with_template(
             recipients=[user.email],
             subject="Verify your account with FastShip",
             context={
                 "username": user.name,
-                "verification_url": f"http://{app_settings.APP_DOMAIN}/{router_prefix}/verify?token={token}",
+                "verification_url": f"http://{app_settings.APP_DOMAIN}/{prefix}/verify?token={token}",
             },
             template_name="mail_email_verify.html",
         )
@@ -121,13 +124,14 @@ class UserService(BaseService[UserType], Generic[UserType]):
 
         token = generate_url_safe_token({"id": str(getattr(user, "id"))}, salt="password-reset")  # noqa: B009
 
-        send_email_with_template.delay(
+        prefix = router_prefix.strip("/")
+        await dispatch_email_with_template(
             recipients=[user.email],
             subject="Fastship Account Password Reset",
             template_name="mail_password_reset.html",
             context={
                 "username": user.name,
-                "reset_url": f"http://{app_settings.APP_DOMAIN}{router_prefix}/reset_password_form?token={token}"
+                "reset_url": f"http://{app_settings.APP_DOMAIN}/{prefix}/reset_password_form?token={token}"
             }
         )
 

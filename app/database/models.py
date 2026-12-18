@@ -23,7 +23,7 @@ class TagName(str, Enum):   # Enum as strings representing tags
 
     async def tag(self, session: AsyncSession) -> "Tag":
         tag = await session.scalar(
-            select(Tag).where(Tag.name == self.value)
+            select(Tag).where(Tag.name == self)
         )
         if tag is None:
             raise ValueError(f"Tag '{self.value}' not found in database")
@@ -41,7 +41,8 @@ class ShipmentTag(SQLModel, table=True):
 
     shipment_id: UUID = Field(
         foreign_key="shipment.id",
-        primary_key=True
+        primary_key=True,
+        ondelete="CASCADE", 
     )
     tag_id: UUID = Field(
         foreign_key="tag.id",
@@ -58,7 +59,16 @@ class Tag(SQLModel, table=True):
             primary_key=True
         )
     )
-    name: TagName
+    name: TagName = Field(
+        sa_column=Column(
+            postgresql.ENUM(
+                TagName,
+                name="tagname",
+                values_callable=lambda obj: [e.value for e in obj],
+            ),
+            nullable=False,
+        )
+    )
     instruction: str
 
     shipments: list["Shipment"] = Relationship(
@@ -151,7 +161,10 @@ class Shipment(SQLModel, table=True):
 
     review: "Review" = Relationship(
         back_populates="shipment",
-        sa_relationship_kwargs={"lazy": "selectin"}
+        sa_relationship_kwargs={
+            "lazy": "selectin",
+            "cascade": "all, delete-orphan",
+        },
     )
 
     tags: list[Tag] = Relationship(
@@ -278,7 +291,7 @@ class Review(SQLModel, table=True):
     rating: int = Field(ge=1, le=5)
     comment: str | None = Field(default=None)
 
-    shipment_id: UUID = Field(foreign_key="shipment.id")
+    shipment_id: UUID = Field(foreign_key="shipment.id", ondelete="CASCADE")
     shipment: Shipment = Relationship(
         back_populates="review",
         sa_relationship_kwargs={"lazy": "selectin"}

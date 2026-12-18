@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlmodel import SQLModel
-
+from sqlmodel import SQLModel, select
 from app.config import database_settings
+from app.database.models import Tag, TagName
 
 # Create a database engine to connect with database
 engine = create_async_engine(   # Creates the async connection pool to PostgreSQL
@@ -28,3 +28,28 @@ async def create_db_tables():
 async def get_session():
     async with async_session() as session:
         yield session   # FastAPI injects a fresh session per request and automatically closes it when the request finishes.
+
+TAG_INSTRUCTIONS: dict[TagName, str] = {
+    TagName.EXPRESS: "Prioritize for fast delivery",
+    TagName.STANDARD: "Standard delivery",
+    TagName.FRAGILE: "Handle with care",
+    TagName.HEAVY: "Requires extra handling",
+    TagName.INTERNATIONAL: "International shipping",
+    TagName.DOMESTIC: "Domestic shipping",
+    TagName.TEMPERATURE_CONTROLLED: "Keep temperature controlled",
+    TagName.GIFT: "Gift wrapped package",
+    TagName.RETURN: "Return shipment",
+    TagName.DOCUMENTS: "Important documents",
+}
+
+
+async def seed_tags(session) -> None:
+    existing = set((await session.scalars(select(Tag.name))).all())
+    missing = [
+        Tag(name=tag_name, instruction=TAG_INSTRUCTIONS[tag_name])
+        for tag_name in TagName
+        if tag_name not in existing
+    ]
+    if missing:
+        session.add_all(missing)
+        await session.commit()
