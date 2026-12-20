@@ -41,7 +41,7 @@ class ShipmentRead(BaseShipment):
 
 class ShipmentCreate(BaseShipment):
     client_contact_email: EmailStr
-    client_contact_phone: str | None
+    client_contact_phone: str | None = Field(default=None)
 
 
 class ShipmentUpdate(BaseModel):

@@ -1,5 +1,9 @@
+from uuid import UUID
+
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import any_, select
+from sqlalchemy.orm import noload
+from sqlmodel import select
 
 from app.api.schemas.delivery_partner import (
     DeliveryPartnerCreate,
@@ -31,30 +35,74 @@ class DeliveryPartnerService(UserService[DeliveryPartner]):
         zipcode: int,
         for_update: bool = False,
     ) -> list[DeliveryPartner]:
-        statement = select(DeliveryPartner).where(
-            zipcode == any_(DeliveryPartner.serviceable_zip_codes)
+        statement = (
+            select(DeliveryPartner)
+            .where(DeliveryPartner.serviceable_zip_codes.contains([zipcode]))
+            .options(noload(DeliveryPartner.shipments))
         )
         if for_update:
             statement = statement.order_by(DeliveryPartner.id).with_for_update()
 
         return list((await self.session.scalars(statement)).all())
 
-    async def assign_shipment(self, shipment: Shipment):
-        eligible_partners = await self.get_partners_by_zipcode(
-            shipment.destination,
-            for_update=True,
+    async def assign_shipment(self, shipment: Shipment) -> DeliveryPartner:
+        candidate_ids_stmt = (
+            select(DeliveryPartner.id)
+            .where(
+                DeliveryPartner.serviceable_zip_codes.contains([shipment.destination]),
+                DeliveryPartner.active_shipment_count < DeliveryPartner.max_handling_capacity,
+            )
+            .order_by(DeliveryPartner.active_shipment_count, DeliveryPartner.id)
         )
+        candidate_ids = list((await self.session.scalars(candidate_ids_stmt)).all())
 
-        for partner in eligible_partners:
-            if partner.current_handling_capacity > 0:
-                partner.shipments.append(shipment)
+        for partner_id in candidate_ids:
+            claim_stmt = (
+                update(DeliveryPartner)
+                .where(
+                    DeliveryPartner.id == partner_id,
+                    DeliveryPartner.active_shipment_count
+                    < DeliveryPartner.max_handling_capacity,
+                )
+                .values(active_shipment_count=DeliveryPartner.active_shipment_count + 1)
+                .returning(DeliveryPartner)
+                .options(noload(DeliveryPartner.shipments))
+                .execution_options(
+                    populate_existing=True,
+                    synchronize_session=False,
+                )
+            )
+            partner = await self.session.scalar(claim_stmt)
+            if partner is not None:
                 return partner
 
+        has_partner_in_zip = await self.session.scalar(
+            select(DeliveryPartner.id)
+            .where(DeliveryPartner.serviceable_zip_codes.contains([shipment.destination]))
+            .limit(1)
+        )
         raise (
             DeliveryPartnerCapacityExceeded()
-            if eligible_partners
+            if has_partner_in_zip is not None
             else DeliveryPartnerNotAvailable()
         )
+
+    async def decrement_active_shipments(self, partner_id: UUID) -> None:
+        statement = (
+            update(DeliveryPartner)
+            .where(
+                DeliveryPartner.id == partner_id,
+                DeliveryPartner.active_shipment_count > 0,
+            )
+            .values(active_shipment_count=DeliveryPartner.active_shipment_count - 1)
+            .returning(DeliveryPartner)
+            .options(noload(DeliveryPartner.shipments))
+            .execution_options(
+                populate_existing=True,
+                synchronize_session=False,
+            )
+        )
+        await self.session.scalar(statement)
 
     async def update_profile(
         self,

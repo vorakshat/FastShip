@@ -9,7 +9,7 @@ class BaseDeliveryPartner(BaseModel):
 
 
 class DeliveryPartnerRead(BaseDeliveryPartner):
-    pass
+    active_shipment_count: int = 0
 
 
 class DeliveryPartnerUpdate(BaseModel):

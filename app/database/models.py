@@ -3,7 +3,7 @@ from enum import Enum
 from uuid import UUID, uuid4
 
 from pydantic import EmailStr
-from sqlalchemy import ARRAY, INTEGER
+from sqlalchemy import INTEGER, CheckConstraint, Index
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import Column, Field, Relationship, SQLModel, select
@@ -239,6 +239,17 @@ class Seller(User, table=True):
 
 class DeliveryPartner(User, table=True):
     __tablename__="delivery_partner"
+    __table_args__ = (
+        Index(
+            "ix_delivery_partner_serviceable_zip_codes",
+            "serviceable_zip_codes",
+            postgresql_using="gin",
+        ),
+        CheckConstraint(
+            "active_shipment_count >= 0",
+            name="ck_delivery_partner_active_shipment_count_non_negative",
+        ),
+    )
 
     id: UUID = Field(
         sa_column=Column(
@@ -249,9 +260,13 @@ class DeliveryPartner(User, table=True):
     )
 
     serviceable_zip_codes: list[int] = Field(
-        sa_column=Column(ARRAY(INTEGER)),
+        sa_column=Column(postgresql.ARRAY(INTEGER)),
     )
     max_handling_capacity: int
+    active_shipment_count: int = Field(
+        default=0,
+        sa_column_kwargs={"server_default": "0"},
+    )
 
     shipments: list[Shipment] = Relationship(
         back_populates="delivery_partner",
@@ -269,7 +284,7 @@ class DeliveryPartner(User, table=True):
     
     @property   # For Delivery Partners
     def current_handling_capacity(self):
-        return self.max_handling_capacity - len(self.active_shipments)
+        return max(self.max_handling_capacity - self.active_shipment_count, 0)
 
 class Review(SQLModel, table=True):
     __tablename__="reviews"

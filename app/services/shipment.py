@@ -166,6 +166,11 @@ class ShipmentService(BaseService[Shipment]):
                 commit=False,
             )
 
+        if delivered:
+            await self.partner_service.decrement_active_shipments(
+                shipment.delivery_partner_id
+            )
+
         updated_shipment = await self._update(shipment)
         reloaded_shipment = await self.get(updated_shipment.id)
 
@@ -178,8 +183,20 @@ class ShipmentService(BaseService[Shipment]):
         return reloaded_shipment
 
     async def delete(self, id: UUID, seller: Seller) -> None:
-        shipment = await self.get_for_seller(id, seller)
+        shipment = await self._get_for_update(id)
+        if shipment.seller_id != seller.id:
+            raise ClientNotAuthorized()
+
         shipment_id = shipment.id
+        is_active = shipment.status not in {
+            ShipmentStatus.delivered,
+            ShipmentStatus.cancelled,
+        }
+        if is_active:
+            await self.partner_service.decrement_active_shipments(
+                shipment.delivery_partner_id
+            )
+
         await self._delete(shipment)
         await delete_shipment_verification_code(shipment_id)
 
@@ -203,6 +220,9 @@ class ShipmentService(BaseService[Shipment]):
             location=location,
             status=ShipmentStatus.cancelled,
             commit=False,
+        )
+        await self.partner_service.decrement_active_shipments(
+            shipment.delivery_partner_id
         )
 
         await self.session.commit()
